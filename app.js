@@ -2,11 +2,12 @@
 /* Mon Budget : app mobile, données enregistrées sur le téléphone (localStorage). */
 
 const TYPES = [
-  ["revenu", "Revenus", "Revenu"],
-  ["charge_fixe", "Charges fixes", "Fixe"],
-  ["depense", "Dépenses variables", "Dépense"],
-  ["epargne", "Épargne", "Épargne"],
-  ["dette", "Dettes", "Dette"],
+  ["revenu", "Revenus", "Revenu", "💼"],
+  ["charge_fixe", "Charges fixes", "Fixe", "🏠"],
+  ["depense", "Dépenses variables", "Dépense", "🛒"],
+  ["epargne", "Épargne", "Épargne", "🐷"],
+  ["investissement", "Investissements", "Invest.", "📈"],
+  ["dette", "Dettes", "Dette", "💳"],
 ];
 const SORTIE = new Set(["charge_fixe", "depense", "dette"]);
 const MOIS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
@@ -17,29 +18,41 @@ const arrondi = (n) => Math.round(n * 100) / 100;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const num = (s) => Number(String(s).replace(/\s/g, "").replace(",", ".")) || 0;
-const typeLabel = (t) => (TYPES.find((x) => x[0] === t) || [])[1] || t;
+const virgule = (n) => String(n).replace(".", ",");
+const typeInfo = (t) => TYPES.find((x) => x[0] === t) || [t, t, t, "•"];
 
 const pad = (n) => String(n).padStart(2, "0");
 const moisDe = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 const aujourdhui = () => { const d = new Date(); return `${moisDe(d)}-${pad(d.getDate())}`; };
-function decaler(mois, delta) {
-  const [y, m] = mois.split("-").map(Number);
-  return moisDe(new Date(y, m - 1 + delta, 1));
-}
+function decaler(mois, delta) { const [y, m] = mois.split("-").map(Number); return moisDe(new Date(y, m - 1 + delta, 1)); }
 function libelle(mois) { const [y, m] = mois.split("-").map(Number); return `${MOIS[m - 1]} ${y}`; }
 
 /* ---------- Données ---------- */
 let db = charger();
 function charger() {
-  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && Array.isArray(d.categories) && Array.isArray(d.transactions)) { d.soldes = d.soldes || {}; return d; } } catch (e) {}
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && Array.isArray(d.categories) && Array.isArray(d.transactions)) { d.soldes = d.soldes || {}; return d; }
+  } catch (e) {}
   return { categories: [], transactions: [], soldes: {} };
 }
 function sauver() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast("Impossible d'enregistrer : mémoire pleine"); }
 }
 
-/* ---------- Calculs ---------- */
+/* ---------- Budget reporté d'un mois à l'autre ---------- */
 function catsDuMois(mois) { return db.categories.filter((c) => c.mois === mois); }
+function ensureMois(m) {
+  if (catsDuMois(m).length) return;
+  const avant = [...new Set(db.categories.filter((c) => c.mois < m).map((c) => c.mois))].sort();
+  if (!avant.length) return;
+  for (const c of catsDuMois(avant[avant.length - 1])) db.categories.push({ id: uid(), mois: m, type: c.type, nom: c.nom, budget: c.budget });
+  sauver();
+}
+const suivantes = (c) => db.categories.filter((x) => x.mois > c.mois && x.type === c.type && x.nom === c.nom);
+const moisExistants = () => [...new Set(db.categories.map((c) => c.mois))].sort();
+
+/* ---------- Calculs ---------- */
 function reelParCat(mois) {
   const m = new Map();
   for (const t of db.transactions) if (t.date.slice(0, 7) === mois) m.set(t.cat, arrondi((m.get(t.cat) || 0) + t.montant));
@@ -47,21 +60,31 @@ function reelParCat(mois) {
 }
 function totauxMois(mois, source) {
   const cats = catsDuMois(mois), reel = reelParCat(mois);
-  const t = { revenu: 0, charge_fixe: 0, depense: 0, epargne: 0, dette: 0 };
+  const t = { revenu: 0, charge_fixe: 0, depense: 0, epargne: 0, investissement: 0, dette: 0 };
   for (const c of cats) t[c.type] += source === "budget" ? c.budget : (reel.get(c.id) || 0);
   for (const k in t) t[k] = arrondi(t[k]);
   t.solde = (db.soldes && db.soldes[mois]) || 0;
-  t.reste = arrondi(t.solde + t.revenu - (t.charge_fixe + t.depense + t.epargne + t.dette));
+  t.reste = arrondi(t.solde + t.revenu - (t.charge_fixe + t.depense + t.epargne + t.investissement + t.dette));
   return t;
 }
-function pct(v, base) { return base > 0 ? Math.round((v / base) * 1000) / 10 : 0; }
+const pct = (v, base) => (base > 0 ? Math.round((v / base) * 1000) / 10 : 0);
+function ecart(type, b, v) {
+  if (SORTIE.has(type)) {
+    const d = arrondi(b - v);
+    return d >= 0 ? { txt: `Il reste ${euro(d)}`, cls: "" } : { txt: `Dépassé de ${euro(-d)}`, cls: "red" };
+  }
+  const d = arrondi(b - v);
+  return d <= 0 ? { txt: b > 0 ? "Objectif atteint" : "", cls: "green" } : { txt: `Encore ${euro(d)}`, cls: "" };
+}
 
 /* ---------- État de l'interface ---------- */
 let mois = moisDe(new Date());
 let vue = "accueil";
-let annee = new Date().getFullYear();
+let annee = Math.min(2027, Math.max(2026, new Date().getFullYear()));
 let filtre = "";
-let form = null; // {id?, type, cat, montant, date, note}
+let form = null;
+let cumul = false;
+const visibles = new Set(["revenu", "depenses", "epargne", "investissement"]);
 let toastTimer;
 
 function toast(msg) {
@@ -70,6 +93,15 @@ function toast(msg) {
   el.className = "toast"; el.textContent = msg; document.body.appendChild(el);
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.remove(), 2200);
 }
+
+/* ---------- Icônes ---------- */
+const ICONES = {
+  accueil: '<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  transactions: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  budget: '<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/>',
+  courbes: '<path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/>',
+};
+const svgIcone = (k) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONES[k]}</svg>`;
 
 /* ---------- Vues ---------- */
 function navMois() {
@@ -80,28 +112,35 @@ function vueAccueil() {
   const cats = catsDuMois(mois), reel = reelParCat(mois);
   const t = totauxMois(mois), b = totauxMois(mois, "budget");
   const ok = t.reste >= 0;
-  const fixes = pct(t.charge_fixe, t.revenu), vars = pct(t.depense, t.revenu), ep = pct(t.epargne, t.revenu);
+  let econ = 0;
+  for (const c of cats) if (SORTIE.has(c.type)) econ += c.budget - (reel.get(c.id) || 0);
+  econ = arrondi(econ);
+  const fixes = pct(t.charge_fixe, t.revenu), vars = pct(t.depense, t.revenu), ep = pct(t.epargne + t.investissement, t.revenu);
   let html = navMois();
-  html += `<section class="hero ${ok ? "" : "neg"}"><small>Reste du mois</small><div class="big">${euro(t.reste)}</div>
-    <div class="st">${ok ? "✓ Incident découvert OK" : "⚠ Attention : découvert"}</div><small>Prévu : ${euro(b.reste)}</small></section>`;
+  html += `<section class="hero"><div class="lbl">Reste du mois</div><div class="big ${ok ? "green" : "red"}">${euro(t.reste)}</div>
+    <div class="pill ${ok ? "ok" : "ko"}">${ok ? "✓ Incident découvert OK" : "⚠ Attention : découvert"}</div>
+    <div class="hero-sub"><div><span>Reste prévu</span><b>${euro(b.reste)}</b></div><div><span>Écart au budget</span><b class="${econ >= 0 ? "green" : "red"}">${econ >= 0 ? "+" : "−"}${euro(Math.abs(econ))}</b></div></div></section>`;
   html += `<div class="grid2">
-    <div class="card"><div class="lbl">Revenus</div><div class="val green">${euro(t.revenu)}</div></div>
-    <div class="card"><div class="lbl">Charges fixes</div><div class="val">${euro(t.charge_fixe)}</div></div>
-    <div class="card"><div class="lbl">Dépenses</div><div class="val">${euro(t.depense)}</div></div>
-    <div class="card"><div class="lbl">Épargne</div><div class="val green">${euro(t.epargne)}</div></div></div>`;
+    <div class="stat"><div class="lbl">Revenus</div><div class="val green">${euro(t.revenu)}</div></div>
+    <div class="stat"><div class="lbl">Charges fixes</div><div class="val">${euro(t.charge_fixe)}</div></div>
+    <div class="stat"><div class="lbl">Dépenses</div><div class="val">${euro(t.depense)}</div></div>
+    <div class="stat"><div class="lbl">Épargne + invest.</div><div class="val green">${euro(t.epargne + t.investissement)}</div></div></div>`;
   html += `<div class="card"><h2>Répartition des revenus</h2>
     <div class="split"><i style="width:${Math.min(fixes, 100)}%;background:var(--c2)"></i><i style="width:${Math.min(vars, 100)}%;background:var(--c1)"></i><i style="width:${Math.min(ep, 100)}%;background:var(--ok)"></i></div>
     <div class="legend"><span><b>${fixes}%</b> fixes</span><span><b>${vars}%</b> variables</span><span><b>${ep}%</b> épargne</span><span>Dettes <b>${euro(t.dette)}</b></span></div></div>`;
-  if (!cats.length) html += `<div class="card empty">Aucun budget pour ce mois.<br>Va dans l'onglet Budget pour copier celui du mois précédent.</div>`;
-  for (const [type, nom] of TYPES) {
+  if (!cats.length) html += `<div class="card empty">Aucun budget pour ce mois.<br>Ajoute tes catégories dans l'onglet Budget.</div>`;
+  for (const [type, nom, , emoji] of TYPES) {
     const cs = cats.filter((c) => c.type === type);
     if (!cs.length) continue;
-    html += `<section class="card"><h2>${nom}</h2>`;
+    const tb = arrondi(cs.reduce((s, c) => s + c.budget, 0)), tr = arrondi(cs.reduce((s, c) => s + (reel.get(c.id) || 0), 0));
+    html += `<section class="card"><div class="sec"><h2><span class="bubble">${emoji}</span>${nom}</h2><span class="sec-t"><b>${euro(tr)}</b> / ${euro(tb)}</span></div>`;
     for (const c of cs) {
       const v = reel.get(c.id) || 0;
       const depasse = SORTIE.has(type) && v > c.budget + 0.001;
       const w = c.budget > 0 ? Math.min((v / c.budget) * 100, 100) : v > 0 ? 100 : 0;
-      html += `<div class="row"><div class="l"><span>${esc(c.nom)}</span><span class="${depasse ? "red" : ""}"><b>${euro(v)}</b> <em>/ ${euro(c.budget)}</em></span></div><div class="bar"><i class="${depasse ? "over" : ""}" style="width:${w}%"></i></div></div>`;
+      const e = ecart(type, c.budget, v);
+      html += `<button class="row" data-a="quick" data-id="${c.id}"><div class="l"><span>${esc(c.nom)}</span><span class="${depasse ? "red" : ""}"><b>${euro(v)}</b> <em>/ ${euro(c.budget)}</em></span></div>
+        <div class="bar"><i class="${depasse ? "over" : ""}" style="width:${w}%"></i></div>${e.txt ? `<div class="cap ${e.cls}">${e.txt}</div>` : ""}</button>`;
     }
     html += `</section>`;
   }
@@ -119,23 +158,25 @@ function vueTransactions() {
   for (const t of txs) {
     const c = db.categories.find((x) => x.id === t.cat);
     const sortie = c && SORTIE.has(c.type);
+    const negatif = t.montant < 0;
+    const signe = sortie !== negatif ? "−" : "+";
     const d = new Date(t.date + "T12:00:00").toLocaleDateString("fr-FR");
-    html += `<div class="item"><div style="min-width:0"><p>${esc(c ? c.nom : "—")}</p><small>${d}${t.note ? " · " + esc(t.note) : ""}</small></div>
-      <span class="amt ${sortie ? "" : "green"}">${sortie ? "−" : "+"}${euro(t.montant)}</span>
-      <span><button class="icon-btn" data-a="edit" data-id="${t.id}" aria-label="Modifier">✏️</button><button class="icon-btn" data-a="del" data-id="${t.id}" aria-label="Supprimer">🗑️</button></span></div>`;
+    html += `<div class="item"><span class="bubble">${typeInfo(c ? c.type : "").at(3)}</span><div style="min-width:0"><p>${esc(c ? c.nom : "—")}</p><small>${d}${t.note ? " · " + esc(t.note) : ""}</small></div>
+      <span class="amt ${sortie ? "" : "green"}">${signe}${euro(Math.abs(t.montant))}</span>
+      <span class="acts"><button class="icon-btn" data-a="edit" data-id="${t.id}" aria-label="Modifier">✏️</button><button class="icon-btn" data-a="del" data-id="${t.id}" aria-label="Supprimer">🗑️</button></span></div>`;
   }
   return html + `</div>`;
 }
 
 function vueBudget() {
-  const cats = catsDuMois(mois);
+  const cats = catsDuMois(mois), reel = reelParCat(mois);
   let html = navMois();
-  html += `<button class="btn ghost" data-a="copier" style="margin-bottom:12px">Copier le budget du mois précédent</button>`;
-  html += `<section class="card"><h2>Solde du compte en début de mois</h2><input inputmode="decimal" data-a="solde" value="${String((db.soldes && db.soldes[mois]) || 0).replace(".", ",")}" aria-label="Solde du compte en début de mois"><p class="hint" style="margin:8px 0 0">Il est ajouté au « Reste » du mois, comme dans ton Google Sheet.</p></section>`;
-  for (const [type, nom] of TYPES) {
-    html += `<section class="card"><h2>${nom}</h2>`;
+  html += `<p class="hint">Le budget que tu fixes ici est repris automatiquement le mois suivant. Écris le réel à côté du budget : il s'ajoute aux dépenses du mois.</p>`;
+  html += `<section class="card"><h2>Solde du compte en début de mois</h2><input inputmode="decimal" data-a="solde" value="${virgule((db.soldes && db.soldes[mois]) || 0)}" aria-label="Solde du compte en début de mois"></section>`;
+  for (const [type, nom, , emoji] of TYPES) {
+    html += `<section class="card"><h2><span class="bubble">${emoji}</span>${nom}</h2><div class="cat-row head"><span></span><span>Budget</span><span>Réel</span><span></span></div>`;
     for (const c of cats.filter((x) => x.type === type)) {
-      html += `<div class="cat-row"><input type="text" value="${esc(c.nom)}" data-a="nom" data-id="${c.id}" aria-label="Nom"><input inputmode="decimal" value="${String(c.budget).replace(".", ",")}" data-a="budget" data-id="${c.id}" aria-label="Budget ${esc(c.nom)}"><button class="icon-btn" data-a="delcat" data-id="${c.id}" aria-label="Supprimer la catégorie">🗑️</button></div>`;
+      html += `<div class="cat-row"><input type="text" value="${esc(c.nom)}" data-a="nom" data-id="${c.id}" aria-label="Nom"><input inputmode="decimal" value="${virgule(c.budget)}" data-a="budget" data-id="${c.id}" aria-label="Budget ${esc(c.nom)}"><input inputmode="decimal" value="${virgule(reel.get(c.id) || 0)}" data-a="reel" data-id="${c.id}" aria-label="Réel ${esc(c.nom)}"><button class="icon-btn" data-a="delcat" data-id="${c.id}" aria-label="Supprimer la catégorie">🗑️</button></div>`;
     }
     html += `<div class="add-row"><input type="text" placeholder="Nouvelle catégorie" id="new-${type}"><button data-a="addcat" data-type="${type}" aria-label="Ajouter la catégorie">+</button></div></section>`;
   }
@@ -146,28 +187,69 @@ function vueBudget() {
   return html;
 }
 
-function vueAnnee() {
-  const lignes = MOIS.map((nom, i) => {
+/* ---------- Courbes ---------- */
+const SERIES = [
+  ["revenu", "Revenus", "#16a34a"],
+  ["depenses", "Dépenses", "#dc2626"],
+  ["epargne", "Épargne", "#2563eb"],
+  ["investissement", "Investissements", "#7c3aed"],
+];
+function donneesAnnee() {
+  const mois12 = MOIS.map((nom, i) => {
     const m = `${annee}-${pad(i + 1)}`;
-    return { nom, ...totauxMois(m) };
+    const has = catsDuMois(m).length > 0;
+    const t = totauxMois(m);
+    return { nom, has, t, v: { revenu: t.revenu, depenses: arrondi(t.charge_fixe + t.depense + t.dette), epargne: t.epargne, investissement: t.investissement } };
   });
-  const depenses = (l) => arrondi(l.charge_fixe + l.depense + l.dette);
-  const max = Math.max(1, ...lignes.map((l) => Math.max(l.revenu, depenses(l))));
-  const W = 360, H = 170, bw = 11, gap = (W - 12 * bw * 2) / 13;
-  let svg = `<svg viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Revenus et dépenses par mois">`;
-  lignes.forEach((l, i) => {
-    const x = gap + i * (bw * 2 + gap);
-    const h1 = (l.revenu / max) * H, h2 = (depenses(l) / max) * H;
-    svg += `<rect x="${x}" y="${H - h1}" width="${bw}" height="${h1}" rx="2" fill="var(--ok)"/><rect x="${x + bw}" y="${H - h2}" width="${bw}" height="${h2}" rx="2" fill="var(--danger)"/><text x="${x + bw}" y="${H + 13}" text-anchor="middle">${l.nom.slice(0, 3)}</text>`;
-  });
-  svg += `</svg>`;
-  const f = (v) => (v ? v.toFixed(2).replace(".", ",") : "–");
+  if (cumul) {
+    const cum = { revenu: 0, depenses: 0, epargne: 0, investissement: 0 };
+    for (const l of mois12) if (l.has) { for (const k in cum) { cum[k] = arrondi(cum[k] + l.v[k]); } l.v = { ...cum }; }
+  }
+  return mois12;
+}
+function courbeLisse(pts) {
+  if (pts.length < 2) return "";
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+    d += ` C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0]},${p2[1]}`;
+  }
+  return d;
+}
+const court = (n) => (Math.abs(n) >= 1000 ? (n / 1000).toFixed(1).replace(".0", "").replace(".", ",") + "k" : String(Math.round(n)));
+function graphique(lignes) {
+  const W = 360, H = 200, L = 34, R = 10, T = 10, B = 22;
+  const actives = SERIES.filter(([k]) => visibles.has(k));
+  const valeurs = lignes.filter((l) => l.has).flatMap((l) => actives.map(([k]) => l.v[k]));
+  const max = Math.max(100, ...valeurs);
+  const pas = max <= 500 ? 100 : max <= 1500 ? 250 : max <= 3000 ? 500 : 1000;
+  const haut = Math.ceil(max / pas) * pas;
+  const x = (i) => L + (i * (W - L - R)) / 11, y = (v) => T + (1 - v / haut) * (H - T - B);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Courbes de l'année">`;
+  for (let g = 0; g <= haut; g += pas) s += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 5}" y="${y(g) + 3}" text-anchor="end">${court(g)}</text>`;
+  lignes.forEach((l, i) => { s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${l.nom.slice(0, 1)}</text>`; });
+  for (const [k, , col] of actives) {
+    const pts = lignes.map((l, i) => (l.has ? [Number(x(i).toFixed(1)), Number(y(l.v[k]).toFixed(1))] : null)).filter(Boolean);
+    if (pts.length > 1) s += `<path d="${courbeLisse(pts)}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linecap="round"/>`;
+    for (const p of pts) s += `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="var(--card)" stroke="${col}" stroke-width="2"/>`;
+  }
+  return s + `</svg>`;
+}
+
+function vueCourbes() {
+  const lignes = donneesAnnee();
   let html = `<div class="seg">${[2026, 2027].map((a) => `<button data-a="annee" data-y="${a}" class="${a === annee ? "on" : ""}">${a}</button>`).join("")}</div>`;
-  html += `<div class="chart">${svg}<div class="legend" style="justify-content:center;gap:16px;padding:4px 0"><span class="green">■ Revenus</span><span class="red">■ Dépenses</span></div></div>`;
-  html += `<div class="tablewrap"><table><thead><tr><th>Mois</th><th>Revenus</th><th>Fixes</th><th>Dép.</th><th>Épargne</th><th>Dettes</th><th>Reste</th></tr></thead><tbody>`;
+  html += `<div class="seg"><button data-a="cumul" data-c="0" class="${!cumul ? "on" : ""}">Par mois</button><button data-a="cumul" data-c="1" class="${cumul ? "on" : ""}">Cumulé</button></div>`;
+  html += `<div class="card"><h2>Évolution</h2><div class="chart">${graphique(lignes)}</div>
+    <div class="chips">${SERIES.map(([k, nom, col]) => `<button data-a="serie" data-k="${k}" class="${visibles.has(k) ? "on" : ""}" style="${visibles.has(k) ? `background:${col};border-color:${col};color:#fff` : ""}">${nom}</button>`).join("")}</div>
+    <p class="hint" style="margin:0">Dépenses = charges fixes + dépenses variables + dettes.</p></div>`;
+  const f = (v) => (v ? v.toFixed(2).replace(".", ",") : "–");
+  html += `<div class="tablewrap"><table><thead><tr><th>Mois</th><th>Revenus</th><th>Fixes</th><th>Dép.</th><th>Épargne</th><th>Invest.</th><th>Dettes</th><th>Reste</th></tr></thead><tbody>`;
   for (const l of lignes) {
-    const vide = !l.revenu && !l.charge_fixe && !l.depense && !l.epargne && !l.dette;
-    html += `<tr><td>${l.nom}</td><td>${f(l.revenu)}</td><td>${f(l.charge_fixe)}</td><td>${f(l.depense)}</td><td>${f(l.epargne)}</td><td>${f(l.dette)}</td><td class="${l.reste < 0 ? "red" : l.reste > 0 ? "green" : ""}"><b>${vide ? "–" : l.reste.toFixed(2).replace(".", ",")}</b></td></tr>`;
+    const t = l.t;
+    html += `<tr><td>${l.nom}</td><td>${f(t.revenu)}</td><td>${f(t.charge_fixe)}</td><td>${f(t.depense)}</td><td>${f(t.epargne)}</td><td>${f(t.investissement)}</td><td>${f(t.dette)}</td><td class="${t.reste < 0 ? "red" : t.reste > 0 ? "green" : ""}"><b>${l.has ? t.reste.toFixed(2).replace(".", ",") : "–"}</b></td></tr>`;
   }
   return html + `</tbody></table></div>`;
 }
@@ -177,35 +259,43 @@ function vueSheet() {
   const cats = db.categories.filter((c) => c.mois === form.date.slice(0, 7) && c.type === form.type);
   return `<div class="sheet-bg" data-a="fermer"><form class="sheet" id="form">
     <h3>${form.id ? "Modifier la transaction" : "Nouvelle transaction"}</h3>
-    <div class="types">${TYPES.map(([k, , court]) => `<button type="button" data-a="ftype" data-t="${k}" class="${form.type === k ? "on" : ""}">${court}</button>`).join("")}</div>
+    <div class="types">${TYPES.map(([k, , c, e]) => `<button type="button" data-a="ftype" data-t="${k}" class="${form.type === k ? "on" : ""}"><span>${e}</span>${c}</button>`).join("")}</div>
     <div class="amount"><input id="f-montant" inputmode="decimal" placeholder="0,00" value="${esc(form.montant)}" aria-label="Montant"><span>€</span></div>
-    <div class="chips">${cats.length ? cats.map((c) => `<button type="button" data-a="fcat" data-id="${c.id}" class="${form.cat === c.id ? "on" : ""}">${esc(c.nom)}</button>`).join("") : `<p class="hint">Aucune catégorie « ${typeLabel(form.type)} » ce mois-ci. Ajoute-la dans l'onglet Budget.</p>`}</div>
+    <div class="chips">${cats.length ? cats.map((c) => `<button type="button" data-a="fcat" data-id="${c.id}" class="${form.cat === c.id ? "on" : ""}">${esc(c.nom)}</button>`).join("") : `<p class="hint">Aucune catégorie « ${typeInfo(form.type)[1]} » ce mois-ci. Ajoute-la dans l'onglet Budget.</p>`}</div>
     <div class="two"><input type="date" id="f-date" value="${form.date}" aria-label="Date"><input type="text" id="f-note" placeholder="Note (facultatif)" value="${esc(form.note)}" aria-label="Note"></div>
     <button class="btn" type="submit">${form.id ? "Enregistrer" : "Ajouter"}</button></form></div>`;
 }
 
 function render() {
-  const corps = { accueil: vueAccueil, transactions: vueTransactions, budget: vueBudget, annee: vueAnnee }[vue]();
-  const onglets = [["accueil", "🏠", "Accueil"], ["transactions", "🧾", "Transactions"], ["budget", "💶", "Budget"], ["annee", "📊", "Année"]];
+  if (vue !== "courbes") ensureMois(mois);
+  const corps = { accueil: vueAccueil, transactions: vueTransactions, budget: vueBudget, courbes: vueCourbes }[vue]();
+  const onglets = [["accueil", "Accueil"], ["transactions", "Transactions"], ["budget", "Budget"], ["courbes", "Courbes"]];
   document.getElementById("app").innerHTML = `<div class="wrap">
     <header class="top"><div class="brand"><img src="icons/icon.svg" alt="">Mon Budget</div><button class="icon-btn" data-a="theme" aria-label="Changer de thème">${document.documentElement.classList.contains("dark") ? "☀️" : "🌙"}</button></header>
     ${corps}</div>
     <button class="fab" data-a="ajout" aria-label="Ajouter une transaction">+</button>
-    <nav class="tabs"><div>${onglets.map(([k, i, l]) => `<button data-a="vue" data-v="${k}" class="${vue === k ? "on" : ""}"><span>${i}</span>${l}</button>`).join("")}</div></nav>${vueSheet()}`;
+    <nav class="tabs"><div>${onglets.map(([k, l]) => `<button data-a="vue" data-v="${k}" class="${vue === k ? "on" : ""}">${svgIcone(k)}${l}</button>`).join("")}</div></nav>${vueSheet()}`;
 }
 
 /* ---------- Actions ---------- */
 function lireForm() {
   if (!form) return;
   const m = document.getElementById("f-montant"), d = document.getElementById("f-date"), n = document.getElementById("f-note");
-  if (m) form.montant = m.value; if (d && d.value) form.date = d.value; if (n) form.note = n.value;
+  if (m) form.montant = m.value;
+  if (d && d.value) form.date = d.value;
+  if (n) form.note = n.value;
 }
+const dateParDefaut = () => (aujourdhui().slice(0, 7) === mois ? aujourdhui() : `${mois}-01`);
 
-function ouvrirForm(tx) {
+function ouvrirForm(tx, catId) {
   if (tx) {
     const c = db.categories.find((x) => x.id === tx.cat);
-    form = { id: tx.id, type: c ? c.type : "depense", cat: tx.cat, montant: String(tx.montant).replace(".", ","), date: tx.date, note: tx.note || "" };
-  } else form = { type: "depense", cat: "", montant: "", date: aujourdhui(), note: "" };
+    form = { id: tx.id, type: c ? c.type : "depense", cat: tx.cat, montant: virgule(tx.montant), date: tx.date, note: tx.note || "" };
+  } else {
+    const c = catId ? db.categories.find((x) => x.id === catId) : null;
+    form = { type: c ? c.type : "depense", cat: c ? c.id : "", montant: "", date: dateParDefaut(), note: "" };
+  }
+  ensureMois(form.date.slice(0, 7));
   render();
   setTimeout(() => { const m = document.getElementById("f-montant"); if (m) m.focus(); }, 50);
 }
@@ -221,19 +311,27 @@ function enregistrerForm() {
   else db.transactions.push({ id: uid(), ...valeur });
   sauver(); toast(form.id ? "Transaction modifiée" : "Transaction ajoutée");
   const date = form.date; form = null;
-  if (date.slice(0, 7) !== mois) mois = date.slice(0, 7);
+  mois = date.slice(0, 7);
   render();
 }
 
-function copierBudget() {
+function changerReel(id, valeur) {
+  const c = db.categories.find((x) => x.id === id); if (!c) return;
+  const actuel = reelParCat(c.mois).get(id) || 0, diff = arrondi(valeur - actuel);
+  if (Math.abs(diff) < 0.005) return;
+  const date = aujourdhui().slice(0, 7) === c.mois ? aujourdhui() : `${c.mois}-01`;
+  db.transactions.push({ id: uid(), date, montant: diff, cat: id, note: "Ajustement du réel" });
+  sauver(); toast("Réel enregistré"); render();
+}
+
+function reprendreBudget() {
   const prec = catsDuMois(decaler(mois, -1));
   if (!prec.length) return toast("Aucun budget le mois précédent");
   for (const p of prec) {
     const ex = db.categories.find((c) => c.mois === mois && c.type === p.type && c.nom === p.nom);
-    if (ex) ex.budget = p.budget;
-    else db.categories.push({ id: uid(), mois, type: p.type, nom: p.nom, budget: p.budget });
+    if (ex) ex.budget = p.budget; else db.categories.push({ id: uid(), mois, type: p.type, nom: p.nom, budget: p.budget });
   }
-  sauver(); toast("Budget copié"); render();
+  sauver(); toast("Budget repris du mois précédent"); render();
 }
 
 function exporter() {
@@ -271,34 +369,56 @@ document.addEventListener("click", (e) => {
     render();
   }
   else if (a === "ajout") ouvrirForm();
+  else if (a === "quick") ouvrirForm(null, id);
   else if (a === "edit") ouvrirForm(db.transactions.find((t) => t.id === id));
   else if (a === "del") { if (confirm("Supprimer cette transaction ?")) { db.transactions = db.transactions.filter((t) => t.id !== id); sauver(); toast("Transaction supprimée"); render(); } }
   else if (a === "ftype") { lireForm(); form.type = el.dataset.t; form.cat = ""; render(); }
   else if (a === "fcat") { lireForm(); form.cat = id; render(); }
-  else if (a === "copier") copierBudget();
   else if (a === "addcat") {
     const inp = document.getElementById("new-" + el.dataset.type), nom = inp.value.trim();
     if (!nom) return;
-    db.categories.push({ id: uid(), mois, type: el.dataset.type, nom, budget: 0 }); sauver(); render();
+    const type = el.dataset.type;
+    db.categories.push({ id: uid(), mois, type, nom, budget: 0 });
+    for (const m of moisExistants()) if (m > mois && !db.categories.some((c) => c.mois === m && c.type === type && c.nom === nom)) db.categories.push({ id: uid(), mois: m, type, nom, budget: 0 });
+    sauver(); render();
   }
   else if (a === "delcat") {
     const c = db.categories.find((x) => x.id === id);
-    if (c && confirm(`Supprimer « ${c.nom} » et ses transactions ?`)) {
-      db.categories = db.categories.filter((x) => x.id !== id); db.transactions = db.transactions.filter((t) => t.cat !== id); sauver(); render();
+    if (c && confirm(`Supprimer « ${c.nom} » et ses transactions de ce mois ?`)) {
+      const vides = suivantes(c).filter((x) => !db.transactions.some((t) => t.cat === x.id)).map((x) => x.id);
+      const retirer = new Set([id, ...vides]);
+      db.categories = db.categories.filter((x) => !retirer.has(x.id));
+      db.transactions = db.transactions.filter((t) => t.cat !== id);
+      sauver(); render();
     }
   }
   else if (a === "annee") { annee = Number(el.dataset.y); render(); }
+  else if (a === "cumul") { cumul = el.dataset.c === "1"; render(); }
+  else if (a === "serie") { const k = el.dataset.k; if (visibles.has(k)) visibles.delete(k); else visibles.add(k); render(); }
+  else if (a === "reprendre") reprendreBudget();
   else if (a === "export") exporter();
   else if (a === "import") document.getElementById("file").click();
 });
 
 document.addEventListener("change", (e) => {
   const el = e.target, a = el.dataset && el.dataset.a;
+  const cat = () => db.categories.find((x) => x.id === el.dataset.id);
   if (a === "filtre") { filtre = el.value; render(); }
-  else if (a === "solde") { db.soldes = db.soldes || {}; db.soldes[mois] = arrondi(num(el.value)); sauver(); el.value = String(db.soldes[mois]).replace(".", ","); toast("Solde enregistré"); }
-  else if (a === "nom") { const c = db.categories.find((x) => x.id === el.dataset.id); if (c && el.value.trim()) { c.nom = el.value.trim(); sauver(); } }
-  else if (a === "budget") { const c = db.categories.find((x) => x.id === el.dataset.id); if (c) { c.budget = arrondi(num(el.value)); sauver(); el.value = String(c.budget).replace(".", ","); } }
-  else if (el.id === "f-date") { const avant = form.date.slice(0, 7); lireForm(); if (form.date.slice(0, 7) !== avant) form.cat = ""; render(); }
+  else if (a === "solde") { db.soldes = db.soldes || {}; db.soldes[mois] = arrondi(num(el.value)); sauver(); el.value = virgule(db.soldes[mois]); toast("Solde enregistré"); render(); }
+  else if (a === "nom") {
+    const c = cat(); const nouveau = el.value.trim();
+    if (c && nouveau && nouveau !== c.nom) { const suiv = suivantes(c); c.nom = nouveau; suiv.forEach((x) => { x.nom = nouveau; }); sauver(); }
+  }
+  else if (a === "budget") {
+    const c = cat();
+    if (c) {
+      const ancien = c.budget, nouveau = arrondi(num(el.value));
+      if (nouveau !== ancien) { suivantes(c).forEach((x) => { if (x.budget === ancien) x.budget = nouveau; }); c.budget = nouveau; sauver(); }
+      render();
+    }
+  }
+  else if (a === "reel") changerReel(el.dataset.id, arrondi(num(el.value)));
+  else if (el.id === "f-date") { const avant = form.date.slice(0, 7); lireForm(); if (form.date.slice(0, 7) !== avant) { form.cat = ""; ensureMois(form.date.slice(0, 7)); } render(); }
   else if (el.id === "file" && el.files[0]) importer(el.files[0]);
 });
 
