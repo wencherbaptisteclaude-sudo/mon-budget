@@ -424,5 +424,11 @@ document.addEventListener("change", (e) => {
 
 document.addEventListener("submit", (e) => { e.preventDefault(); enregistrerForm(); });
 
+/* Pas de zoom : on bloque le pincement et le double appui, comme une vraie app */
+for (const ev of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(ev, (e) => e.preventDefault());
+document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+let dernierAppui = 0;
+document.addEventListener("touchend", (e) => { const t = Date.now(); if (t - dernierAppui < 350 && !e.target.closest("input,select")) e.preventDefault(); dernierAppui = t; }, { passive: false });
+
 render();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
