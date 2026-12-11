@@ -117,9 +117,9 @@ function vueAccueil() {
   econ = arrondi(econ);
   const fixes = pct(t.charge_fixe, t.revenu), vars = pct(t.depense, t.revenu), ep = pct(t.epargne + t.investissement, t.revenu);
   let html = navMois();
-  html += `<section class="hero"><div class="lbl">Reste du mois</div><div class="big ${ok ? "green" : "red"}">${euro(t.reste)}</div>
+  html += `<section class="hero"><div class="lbl">Il te reste ce mois-ci</div><div class="big ${ok ? "green" : "red"}">${euro(t.reste)}</div>
     <div class="pill ${ok ? "ok" : "ko"}">${ok ? "✓ Incident découvert OK" : "⚠ Attention : découvert"}</div>
-    <div class="hero-sub"><div><span>Reste prévu</span><b>${euro(b.reste)}</b></div><div><span>Écart au budget</span><b class="${econ >= 0 ? "green" : "red"}">${econ >= 0 ? "+" : "−"}${euro(Math.abs(econ))}</b></div></div></section>`;
+    <div class="hero-sub"><div><span>Prévu au départ</span><b>${euro(b.reste)}</b></div><div><span>Par rapport au budget</span><b class="${econ >= 0 ? "green" : "red"}">${euro(Math.abs(econ))} ${econ >= 0 ? "économisés" : "de trop"}</b></div></div></section>`;
   html += `<div class="grid2">
     <div class="stat"><div class="lbl">Revenus</div><div class="val green">${euro(t.revenu)}</div></div>
     <div class="stat"><div class="lbl">Charges fixes</div><div class="val">${euro(t.charge_fixe)}</div></div>
