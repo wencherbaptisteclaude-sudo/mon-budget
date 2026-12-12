@@ -115,3 +115,5 @@ tr+tr td{border-top:1px solid var(--line)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
 .hint{font-size:13px;color:var(--muted);margin:0 0 12px}
 .toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:14px;z-index:50;white-space:nowrap}
+.chips button.plus{border-style:dashed;color:var(--primary);font-weight:600;background:var(--card)}
+.lien{display:block;margin:0 0 12px;padding:4px 0;color:var(--primary);font-weight:600;font-size:14px}

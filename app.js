@@ -50,6 +50,13 @@ function ensureMois(m) {
   sauver();
 }
 const suivantes = (c) => db.categories.filter((x) => x.mois > c.mois && x.type === c.type && x.nom === c.nom);
+function renommerCat(c, nouveau) { const suiv = suivantes(c); c.nom = nouveau; suiv.forEach((x) => { x.nom = nouveau; }); sauver(); }
+function ajouterCat(type, nom, m) {
+  const c = { id: uid(), mois: m, type, nom, budget: 0 };
+  db.categories.push(c);
+  for (const x of moisExistants()) if (x > m && !db.categories.some((y) => y.mois === x && y.type === type && y.nom === nom)) db.categories.push({ id: uid(), mois: x, type, nom, budget: 0 });
+  sauver(); return c;
+}
 const moisExistants = () => [...new Set(db.categories.map((c) => c.mois))].sort();
 
 /* ---------- Calculs ---------- */
@@ -268,11 +275,14 @@ function vueCourbes() {
 function vueSheet() {
   if (!form) return "";
   const cats = db.categories.filter((c) => c.mois === form.date.slice(0, 7) && c.type === form.type);
+  const selection = cats.find((c) => c.id === form.cat);
   return `<div class="sheet-bg" data-a="fermer"><form class="sheet" id="form">
     <h3>${form.id ? "Modifier la transaction" : "Nouvelle transaction"}</h3>
     <div class="types">${TYPES.map(([k, , c, e]) => `<button type="button" data-a="ftype" data-t="${k}" class="${form.type === k ? "on" : ""}"><span>${e}</span>${c}</button>`).join("")}</div>
     <div class="amount"><input id="f-montant" inputmode="decimal" placeholder="0,00" value="${esc(form.montant)}" aria-label="Montant"><span>€</span></div>
-    <div class="chips">${cats.length ? cats.map((c) => `<button type="button" data-a="fcat" data-id="${c.id}" class="${form.cat === c.id ? "on" : ""}">${esc(c.nom)}</button>`).join("") : `<p class="hint">Aucune catégorie « ${typeInfo(form.type)[1]} » ce mois-ci. Ajoute-la dans l'onglet Budget.</p>`}</div>
+    <div class="chips">${cats.map((c) => `<button type="button" data-a="fcat" data-id="${c.id}" class="${form.cat === c.id ? "on" : ""}">${esc(c.nom)}</button>`).join("")}<button type="button" data-a="fnouvelle" class="plus">+ Nouvelle</button></div>
+    ${form.edNouvelle ? `<div class="add-row" style="margin:0 0 12px"><input type="text" id="f-nouvelle" placeholder="Nom de la nouvelle catégorie" aria-label="Nouvelle catégorie"><button type="button" data-a="fajoutcat" aria-label="Ajouter la catégorie">✓</button></div>` : ""}
+    ${selection && !form.edNouvelle ? (form.edNom ? `<div class="add-row" style="margin:0 0 12px"><input type="text" id="f-nom" value="${esc(selection.nom)}" aria-label="Nouveau nom de la catégorie"><button type="button" data-a="fvalidernom" aria-label="Valider le nom">✓</button></div>` : `<button type="button" class="lien" data-a="frenommer">✏️ Renommer « ${esc(selection.nom)} »</button>`) : ""}
     <div class="two"><input type="date" id="f-date" value="${form.date}" aria-label="Date"><input type="text" id="f-note" placeholder="Note (facultatif)" value="${esc(form.note)}" aria-label="Note"></div>
     <button class="btn" type="submit">${form.id ? "Enregistrer" : "Ajouter"}</button></form></div>`;
 }
@@ -324,6 +334,23 @@ function enregistrerForm() {
   const date = form.date; form = null;
   mois = date.slice(0, 7);
   render();
+}
+
+function validerNomForm() {
+  const i = document.getElementById("f-nom"), nom = i ? i.value.trim() : "";
+  lireForm();
+  const c = db.categories.find((x) => x.id === form.cat);
+  if (!c || !nom) { form.edNom = false; render(); return; }
+  if (db.categories.some((x) => x.mois === c.mois && x.type === c.type && x.nom === nom && x.id !== c.id)) return toast("Ce nom existe déjà");
+  renommerCat(c, nom); form.edNom = false; toast("Catégorie renommée"); render();
+}
+function ajouterCatForm() {
+  const i = document.getElementById("f-nouvelle"), nom = i ? i.value.trim() : "";
+  lireForm();
+  if (!nom) return toast("Écris un nom");
+  const m = form.date.slice(0, 7);
+  if (db.categories.some((x) => x.mois === m && x.type === form.type && x.nom === nom)) return toast("Cette catégorie existe déjà");
+  form.cat = ajouterCat(form.type, nom, m).id; form.edNouvelle = false; toast("Catégorie ajoutée"); render();
 }
 
 function changerReel(id, valeur) {
@@ -383,8 +410,12 @@ document.addEventListener("click", (e) => {
   else if (a === "quick") ouvrirForm(null, id);
   else if (a === "edit") ouvrirForm(db.transactions.find((t) => t.id === id));
   else if (a === "del") { if (confirm("Supprimer cette transaction ?")) { db.transactions = db.transactions.filter((t) => t.id !== id); sauver(); toast("Transaction supprimée"); render(); } }
-  else if (a === "ftype") { lireForm(); form.type = el.dataset.t; form.cat = ""; render(); }
-  else if (a === "fcat") { lireForm(); form.cat = id; render(); }
+  else if (a === "ftype") { lireForm(); form.type = el.dataset.t; form.cat = ""; form.edNom = false; form.edNouvelle = false; render(); }
+  else if (a === "fcat") { lireForm(); form.cat = id; form.edNom = false; form.edNouvelle = false; render(); }
+  else if (a === "frenommer") { lireForm(); form.edNom = true; render(); setTimeout(() => { const i = document.getElementById("f-nom"); if (i) { i.focus(); i.select(); } }, 50); }
+  else if (a === "fvalidernom") validerNomForm();
+  else if (a === "fnouvelle") { lireForm(); form.edNouvelle = true; form.edNom = false; render(); setTimeout(() => { const i = document.getElementById("f-nouvelle"); if (i) i.focus(); }, 50); }
+  else if (a === "fajoutcat") ajouterCatForm();
   else if (a === "addcat") {
     const inp = document.getElementById("new-" + el.dataset.type), nom = inp.value.trim();
     if (!nom) return;
@@ -419,7 +450,7 @@ document.addEventListener("change", (e) => {
   else if (a === "solde") { db.soldes = db.soldes || {}; db.soldes[mois] = arrondi(num(el.value)); sauver(); el.value = virgule(db.soldes[mois]); toast("Solde enregistré"); render(); }
   else if (a === "nom") {
     const c = cat(); const nouveau = el.value.trim();
-    if (c && nouveau && nouveau !== c.nom) { const suiv = suivantes(c); c.nom = nouveau; suiv.forEach((x) => { x.nom = nouveau; }); sauver(); }
+    if (c && nouveau && nouveau !== c.nom) renommerCat(c, nouveau);
   }
   else if (a === "budget") {
     const c = cat();
@@ -430,11 +461,17 @@ document.addEventListener("change", (e) => {
     }
   }
   else if (a === "reel") changerReel(el.dataset.id, arrondi(num(el.value)));
-  else if (el.id === "f-date") { const avant = form.date.slice(0, 7); lireForm(); if (form.date.slice(0, 7) !== avant) { form.cat = ""; ensureMois(form.date.slice(0, 7)); } render(); }
+  else if (el.id === "f-date") { const avant = form.date.slice(0, 7); lireForm(); if (form.date.slice(0, 7) !== avant) { form.cat = ""; form.edNom = false; form.edNouvelle = false; ensureMois(form.date.slice(0, 7)); } render(); }
   else if (el.id === "file" && el.files[0]) importer(el.files[0]);
 });
 
-document.addEventListener("submit", (e) => { e.preventDefault(); enregistrerForm(); });
+document.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const ae = document.activeElement;
+  if (ae && ae.id === "f-nom") return validerNomForm();
+  if (ae && ae.id === "f-nouvelle") return ajouterCatForm();
+  enregistrerForm();
+});
 
 /* Pas de zoom : on bloque le pincement et le double appui, comme une vraie app */
 for (const ev of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(ev, (e) => e.preventDefault());
