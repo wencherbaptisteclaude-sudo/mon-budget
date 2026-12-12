@@ -97,7 +97,7 @@ th:first-child,td:first-child{text-align:left}
 th{color:var(--muted);font-weight:600}
 tr+tr td{border-top:1px solid var(--line)}
 .chart svg{width:100%;height:auto;display:block}
-.chart text{fill:var(--muted);font-size:10px}
+.chart text{fill:var(--muted);font-size:11px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .chips button{padding:8px 14px;border-radius:999px;border:1px solid var(--line);font-size:14px;background:var(--card);text-align:center}
 .chips button.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:600}

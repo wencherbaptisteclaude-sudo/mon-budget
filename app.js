@@ -80,7 +80,7 @@ function ecart(type, b, v) {
 /* ---------- État de l'interface ---------- */
 let mois = moisDe(new Date());
 let vue = "accueil";
-let annee = Math.min(2027, Math.max(2026, new Date().getFullYear()));
+let annee = new Date().getFullYear();
 let filtre = "";
 let form = null;
 let cumul = false;
@@ -219,32 +219,43 @@ function courbeLisse(pts) {
   return d;
 }
 const court = (n) => (Math.abs(n) >= 1000 ? (n / 1000).toFixed(1).replace(".0", "").replace(".", ",") + "k" : String(Math.round(n)));
+const eurosCourts = (n) => `${Math.round(n).toLocaleString("fr-FR")} €`;
 function graphique(lignes) {
-  const W = 360, H = 200, L = 34, R = 10, T = 10, B = 22;
+  const idx = lignes.map((l, i) => (l.has ? i : -1)).filter((i) => i >= 0);
+  if (!idx.length) return `<p class="empty">Aucune donnée pour ${annee}.</p>`;
+  const W = 360, H = 250, L = 40, R = 56, T = 14, B = 30;
+  const debut = idx[0], fin = Math.min(11, Math.max(idx[idx.length - 1], debut + 3)), n = fin - debut;
   const actives = SERIES.filter(([k]) => visibles.has(k));
-  const valeurs = lignes.filter((l) => l.has).flatMap((l) => actives.map(([k]) => l.v[k]));
-  const max = Math.max(100, ...valeurs);
-  const pas = max <= 500 ? 100 : max <= 1500 ? 250 : max <= 3000 ? 500 : 1000;
+  const max = Math.max(100, ...idx.flatMap((i) => actives.map(([k]) => lignes[i].v[k])));
+  const pas = max <= 400 ? 100 : max <= 1000 ? 250 : max <= 2000 ? 500 : max <= 5000 ? 1000 : 2500;
   const haut = Math.ceil(max / pas) * pas;
-  const x = (i) => L + (i * (W - L - R)) / 11, y = (v) => T + (1 - v / haut) * (H - T - B);
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Courbes de l'année">`;
-  for (let g = 0; g <= haut; g += pas) s += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 5}" y="${y(g) + 3}" text-anchor="end">${court(g)}</text>`;
-  lignes.forEach((l, i) => { s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${l.nom.slice(0, 1)}</text>`; });
+  const x = (i) => L + ((i - debut) * (W - L - R)) / n;
+  const y = (v) => T + (1 - v / haut) * (H - T - B);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Courbes de l'année ${annee}">`;
+  for (let g = 0; g <= haut; g += pas) s += `<line x1="${L}" x2="${W - R + 8}" y1="${y(g)}" y2="${y(g)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 6}" y="${y(g) + 4}" text-anchor="end">${court(g)}</text>`;
+  for (let i = debut; i <= fin; i++) s += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${MOIS[i].slice(0, 3)}</text>`;
+  const etiquettes = [];
   for (const [k, , col] of actives) {
-    const pts = lignes.map((l, i) => (l.has ? [Number(x(i).toFixed(1)), Number(y(l.v[k]).toFixed(1))] : null)).filter(Boolean);
-    if (pts.length > 1) s += `<path d="${courbeLisse(pts)}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linecap="round"/>`;
-    for (const p of pts) s += `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="var(--card)" stroke="${col}" stroke-width="2"/>`;
+    const pts = [];
+    for (let i = debut; i <= fin; i++) if (lignes[i].has) pts.push([Number(x(i).toFixed(1)), Number(y(lignes[i].v[k]).toFixed(1)), lignes[i].v[k]]);
+    if (pts.length > 1) s += `<path d="${courbeLisse(pts)}" fill="none" stroke="${col}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+    for (const p of pts) s += `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="var(--card)" stroke="${col}" stroke-width="2.5"/>`;
+    const d = pts[pts.length - 1];
+    if (d) etiquettes.push({ x: d[0] + 9, y: d[1] + 4, txt: eurosCourts(d[2]), col });
   }
+  etiquettes.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < etiquettes.length; i++) if (etiquettes[i].y - etiquettes[i - 1].y < 13) etiquettes[i].y = etiquettes[i - 1].y + 13;
+  for (const e of etiquettes) s += `<text x="${e.x}" y="${e.y}" style="fill:${e.col};font-weight:700">${e.txt}</text>`;
   return s + `</svg>`;
 }
 
 function vueCourbes() {
   const lignes = donneesAnnee();
-  let html = `<div class="seg">${[2026, 2027].map((a) => `<button data-a="annee" data-y="${a}" class="${a === annee ? "on" : ""}">${a}</button>`).join("")}</div>`;
-  html += `<div class="seg"><button data-a="cumul" data-c="0" class="${!cumul ? "on" : ""}">Par mois</button><button data-a="cumul" data-c="1" class="${cumul ? "on" : ""}">Cumulé</button></div>`;
-  html += `<div class="card"><h2>Évolution</h2><div class="chart">${graphique(lignes)}</div>
-    <div class="chips">${SERIES.map(([k, nom, col]) => `<button data-a="serie" data-k="${k}" class="${visibles.has(k) ? "on" : ""}" style="${visibles.has(k) ? `background:${col};border-color:${col};color:#fff` : ""}">${nom}</button>`).join("")}</div>
-    <p class="hint" style="margin:0">Dépenses = charges fixes + dépenses variables + dettes.</p></div>`;
+  let html = `<div class="monthnav"><button data-a="aprev" aria-label="Année précédente">‹</button><b>${annee}</b><button data-a="anext" aria-label="Année suivante">›</button></div>`;
+  html += `<div class="seg"><button data-a="cumul" data-c="0" class="${!cumul ? "on" : ""}">Par mois</button><button data-a="cumul" data-c="1" class="${cumul ? "on" : ""}">Cumulé depuis janvier</button></div>`;
+  html += `<div class="card"><h2>Évolution ${annee}</h2><div class="chart">${graphique(lignes)}</div>
+    <div class="chips">${SERIES.map(([k, nom, col]) => `<button data-a="serie" data-k="${k}" class="${visibles.has(k) ? "on" : ""}" style="${visibles.has(k) ? `background:${col};border-color:${col};color:#fff` : `color:${col};border-color:${col}`}">${nom}</button>`).join("")}</div>
+    <p class="hint" style="margin:0">Touche un nom pour afficher ou cacher sa courbe. Dépenses = charges fixes + dépenses variables + dettes.</p></div>`;
   const f = (v) => (v ? v.toFixed(2).replace(".", ",") : "–");
   html += `<div class="tablewrap"><table><thead><tr><th>Mois</th><th>Revenus</th><th>Fixes</th><th>Dép.</th><th>Épargne</th><th>Invest.</th><th>Dettes</th><th>Reste</th></tr></thead><tbody>`;
   for (const l of lignes) {
@@ -392,7 +403,8 @@ document.addEventListener("click", (e) => {
       sauver(); render();
     }
   }
-  else if (a === "annee") { annee = Number(el.dataset.y); render(); }
+  else if (a === "aprev") { annee -= 1; render(); }
+  else if (a === "anext") { annee += 1; render(); }
   else if (a === "cumul") { cumul = el.dataset.c === "1"; render(); }
   else if (a === "serie") { const k = el.dataset.k; if (visibles.has(k)) visibles.delete(k); else visibles.add(k); render(); }
   else if (a === "reprendre") reprendreBudget();
