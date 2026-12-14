@@ -117,3 +117,9 @@ tr+tr td{border-top:1px solid var(--line)}
 .toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:14px;z-index:50;white-space:nowrap}
 .chips button.plus{border-style:dashed;color:var(--primary);font-weight:600;background:var(--card)}
 .lien{display:block;margin:0 0 12px;padding:4px 0;color:var(--primary);font-weight:600;font-size:14px}
+
+.tip{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.tip i{flex:none;width:6px;border-radius:999px;background:var(--ok)}
+.tip.red i{background:var(--danger)}.tip.warn i{background:var(--c1)}.tip.info i{background:var(--c2)}
+.tip b{display:block;font-size:14px}
+.tip p{font-size:13px;color:var(--muted);margin-top:2px}

@@ -115,6 +115,85 @@ function navMois() {
   return `<div class="monthnav"><button data-a="prev" aria-label="Mois précédent">‹</button><b>${libelle(mois)}</b><button data-a="next" aria-label="Mois suivant">›</button></div>`;
 }
 
+/* ---------- Conseils (calculés avec les revenus, budgets et réels du mois) ---------- */
+function conseils(m) {
+  const cats = catsDuMois(m), reel = reelParCat(m);
+  if (!cats.length) return { liste: [], reperes: "" };
+  const t = totauxMois(m), b = totauxMois(m, "budget");
+  const liste = [];
+  const add = (niv, titre, txt) => liste.push({ niv, titre, txt });
+  const base = t.revenu > 0 ? t.revenu : b.revenu;
+  const [y, mm] = m.split("-").map(Number);
+  const joursMois = new Date(y, mm, 0).getDate();
+  const courant = moisDe(new Date());
+  const fini = m < courant, futur = m > courant;
+  const jour = fini ? joursMois : futur ? 0 : new Date().getDate();
+  const v = (c) => reel.get(c.id) || 0;
+
+  if (!futur && t.reste < 0) {
+    add("red", "Compte à découvert", fini
+      ? `Le mois s'est fini avec ${euro(-t.reste)} de découvert. Le mois prochain, baisse d'abord tes dépenses variables.`
+      : `Il te manque ${euro(-t.reste)}. Évite toutes les dépenses non essentielles jusqu'à la fin du mois.`);
+  }
+  if (b.reste < 0) {
+    const pistes = cats.filter((c) => c.type === "depense").sort((a, c) => c.budget - a.budget).reverse().slice(0, 2).map((c) => c.nom);
+    add("red", "Ton budget ne tient pas", `Tu prévois ${euro(-b.reste)} de plus que ce que tu as.${pistes.length ? ` Commence par baisser : ${pistes.join(", ")}.` : ""}`);
+  }
+  const prev = decaler(m, -1);
+  if (catsDuMois(prev).length) {
+    const pr = totauxMois(prev, "budget").revenu;
+    if (pr > 0 && b.revenu < pr * 0.9) {
+      add("warn", "Tes revenus baissent", `${euro(b.revenu)} prévus contre ${euro(pr)} le mois d'avant (${euro(pr - b.revenu)} de moins). Adapte tes budgets en conséquence.`);
+    }
+  }
+  const depasses = cats.filter((c) => SORTIE.has(c.type) && v(c) > c.budget + 0.001)
+    .map((c) => ({ c, d: arrondi(v(c) - c.budget) })).sort((a, c) => c.d - a.d);
+  if (depasses.length) {
+    const top = depasses.slice(0, 3).map((x) => `${x.c.nom} (+${euro(x.d)})`).join(", ");
+    add("warn", depasses.length > 1 ? `${depasses.length} budgets dépassés` : "1 budget dépassé",
+      `${top}. ${fini ? "Si c'est normal, monte ce budget le mois prochain. Sinon, fixe-toi une limite plus stricte." : "Garde le reste du mois plus serré sur ces lignes."}`);
+  }
+  if (!futur && !fini && jour >= 5 && b.depense > 0 && t.depense <= b.depense) {
+    const utilise = t.depense / b.depense, temps = jour / joursMois;
+    const restant = arrondi(b.depense - t.depense), restJours = joursMois - jour + 1;
+    if (utilise > temps + 0.15) {
+      add("warn", "Tu dépenses trop vite", `${Math.round(utilise * 100)} % du budget dépenses utilisé alors que le mois est à ${Math.round(temps * 100)} %. Pour finir dans le budget : ${euro(arrondi(restant / restJours))} par jour maximum.`);
+    }
+  }
+  if (base > 0) {
+    const fixes = pct(Math.max(t.charge_fixe, b.charge_fixe), base);
+    const vars = pct(futur ? b.depense : Math.max(t.depense, 0), base);
+    const ep = pct(b.epargne + b.investissement, base);
+    if (fixes > 55) add("warn", "Charges fixes élevées", `${virgule(fixes)} % de tes revenus (repère : 50 %). Regarde tes abonnements, forfaits et assurances : un seul à renégocier ou résilier se sent tout de suite.`);
+    if (vars > 35) add("warn", "Dépenses variables élevées", `${virgule(vars)} % de tes revenus (repère : 30 %). C'est la partie sur laquelle tu peux agir le plus vite.`);
+    if (b.dette > 0 && pct(b.dette, base) > 15) add("warn", "Dettes lourdes", `Elles pèsent ${pct(b.dette, base)} % de tes revenus. Rembourse en priorité celle qui coûte le plus d'intérêts.`);
+    const seuil = base < 900 ? 5 : 10;
+    if (ep < seuil) add("info", "Mets un peu de côté", `Tu épargnes ${ep} % de tes revenus. Même ${euro(Math.round(base * 0.05))} par mois comptent : fais-le dès que le salaire arrive, pas en fin de mois.`);
+  }
+  if (!futur && !fini && jour >= joursMois - 4 && t.reste > 0) {
+    add("info", "Fin de mois proche", `Il reste ${euro(t.reste)}. Mets-en une partie en épargne plutôt que de le dépenser.`);
+  }
+  const vars = cats.filter((c) => c.type === "depense").sort((a, c) => c.budget - a.budget).reverse();
+  if (vars.length > 1 && liste.length < 3) {
+    const tot = vars.reduce((s, c) => s + c.budget, 0);
+    if (tot > 0 && vars[0].budget / tot > 0.35) add("info", "Ta plus grosse dépense", `${vars[0].nom} : ${euro(vars[0].budget)} de budget, ${Math.round((vars[0].budget / tot) * 100)} % de tes dépenses variables. C'est là que tu peux gagner le plus.`);
+  }
+  if (!futur && !liste.some((x) => x.niv === "red" || x.niv === "warn")) {
+    add("ok", fini ? "Mois bien tenu" : "Tout va bien", "Aucun budget n'est dépassé. Continue comme ça.");
+  }
+  const ordre = { red: 0, warn: 1, info: 2, ok: 3 };
+  liste.sort((a, c) => ordre[a.niv] - ordre[c.niv]);
+  const reperes = base > 0
+    ? `Repères pour ${euro(base)} de revenus : fixes ${euro(Math.round(base * 0.5))} maximum, variables ${euro(Math.round(base * 0.3))} maximum, épargne ${euro(Math.round(base * 0.2))} si possible.`
+    : "";
+  return { liste: liste.slice(0, 5), reperes };
+}
+function carteConseils() {
+  const { liste, reperes } = conseils(mois);
+  if (!liste.length && !reperes) return "";
+  return `<section class="card"><h2><span class="bubble">💡</span>Conseils</h2>${liste.map((x) => `<div class="tip ${x.niv}"><i></i><div><b>${esc(x.titre)}</b><p>${esc(x.txt)}</p></div></div>`).join("")}${reperes ? `<p class="hint" style="margin-top:10px">${esc(reperes)}</p>` : ""}</section>`;
+}
+
 function vueAccueil() {
   const cats = catsDuMois(mois), reel = reelParCat(mois);
   const t = totauxMois(mois), b = totauxMois(mois, "budget");
@@ -132,6 +211,7 @@ function vueAccueil() {
     <div class="stat"><div class="lbl">Charges fixes</div><div class="val">${euro(t.charge_fixe)}</div></div>
     <div class="stat"><div class="lbl">Dépenses</div><div class="val">${euro(t.depense)}</div></div>
     <div class="stat"><div class="lbl">Épargne + invest.</div><div class="val green">${euro(t.epargne + t.investissement)}</div></div></div>`;
+  html += carteConseils();
   html += `<div class="card"><h2>Répartition des revenus</h2>
     <div class="split"><i style="width:${Math.min(fixes, 100)}%;background:var(--c2)"></i><i style="width:${Math.min(vars, 100)}%;background:var(--c1)"></i><i style="width:${Math.min(ep, 100)}%;background:var(--ok)"></i></div>
     <div class="legend"><span><b>${fixes}%</b> fixes</span><span><b>${vars}%</b> variables</span><span><b>${ep}%</b> épargne</span><span>Dettes <b>${euro(t.dette)}</b></span></div></div>`;
